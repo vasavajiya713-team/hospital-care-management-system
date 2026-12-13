@@ -93,3 +93,5 @@ INSERT INTO doctors (doctor_name,department_id,qualification,experience_years,co
 SELECT 'Dr. Kabir Joshi',6,'MBBS, MD',11,'Mon-Sat 8:30 AM-12:30 PM' WHERE NOT EXISTS (SELECT 1 FROM doctors WHERE doctor_name='Dr. Kabir Joshi');
 
 -- The PHP API inserts the demo user with password_hash() on first connection.
+
+INSERT IGNORE INTO users (email,password,role) VALUES ('patient@citycare.com','$2y$12$Coz9ijfq0uf10Dbx.koL0.aigsu.IHPa5YjxKeIDBRV6527xon4VS','patient');
