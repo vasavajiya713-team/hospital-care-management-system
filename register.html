@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CityCare Hospital | Register</title><link rel="stylesheet" href="css/style.css">
+<style>form{max-width:400px;margin:60px auto;padding:24px}input{margin-bottom:12px}</style></head>
+<body><form id="reg"><h2>Create patient account</h2><input id="name" placeholder="Full name" required><input id="email" type="email" placeholder="Email" required><input id="password" type="password" minlength="6" placeholder="Password (6+ characters)" required><button class="btn btn-primary">Register</button><p id="msg"></p><p><a href="index.html">Back to sign in</a></p></form>
+<script>
+document.getElementById("reg").onsubmit = async function (e) {
+  e.preventDefault();
+  var v = id => document.getElementById(id).value;
+  var r = await fetch("api.php?action=register", { method: "POST", body: JSON.stringify({ name: v("name"), email: v("email"), password: v("password") }) });
+  var j = await r.json();
+  if (!r.ok) { document.getElementById("msg").textContent = j.error; return; }
+  localStorage.setItem("citycareUser", v("email"));
+  location.href = "home.html";
+};
+</script></body></html>

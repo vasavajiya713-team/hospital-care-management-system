@@ -1,8 +1,5 @@
 // CityCare Hospital - main script
-// Data is saved in the browser (Local Storage) because GitHub Pages cannot run PHP/MySQL.
-
-var DEMO_EMAIL = "patient@citycare.com";
-var DEMO_PASSWORD = "patient123";
+// Data is saved in MySQL through api.php
 
 // ---------- small helper functions ----------
 
@@ -26,6 +23,17 @@ function saveData(key, list) {
 
 function isLoggedIn() {
   return localStorage.getItem("citycareUser") || sessionStorage.getItem("citycareUser");
+}
+
+function api(action, data) {
+  return fetch("api.php?action=" + action, data ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) } : {})
+    .then(function (r) {
+      return r.json().then(function (j) {
+        if (r.status === 401) { logout(); location.href = "index.html"; }
+        if (!r.ok) throw new Error(j.error);
+        return j;
+      });
+    });
 }
 
 function logout() {
@@ -98,6 +106,7 @@ function setupNavbar() {
     }
     navLogin.addEventListener("click", function () {
       logout();
+      api("logout", {});
     });
   }
 }
@@ -169,7 +178,7 @@ function setupLogin() {
 
     if (!ok) return;
 
-    if (email === DEMO_EMAIL && password === DEMO_PASSWORD) {
+    api("login", { email: email, password: password }).then(function () {
       logout();
       if (remember.checked) {
         localStorage.setItem("citycareUser", email);
@@ -178,19 +187,32 @@ function setupLogin() {
         sessionStorage.setItem("citycareUser", email);
         localStorage.removeItem("citycareRememberedEmail");
       }
-      showMessage(status, "Login successful. Redirecting...", "success");
-      setTimeout(function () {
-        window.location.href = "home.html";
-      }, 800);
-    } else {
-      showMessage(status, "Incorrect email or password. Please try again.", "error");
-    }
+      window.location.href = "home.html";
+    }).catch(function (err) {
+      showMessage(status, err.message || "Could not reach the server.", "error");
+    });
   });
 }
 
 // ---------- doctors page (search + filter) ----------
 
 function setupDoctors() {
+  var grid = document.getElementById("doctorGrid");
+  if (!grid) return;
+  api("doctors").then(function (all) {
+    var names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    all.forEach(function (d) {
+      var short = d.doctor_name.replace(/^Dr\.?\s*/, "");
+      if (grid.querySelector('[data-name="' + CSS.escape(short) + '"]')) return;
+      var days = d.days.split(",").map(function (n) { return names[n]; }).join(", ");
+      grid.insertAdjacentHTML("beforeend", '<article class="doctor" data-name="' + escapeHtml(short).replace(/"/g, "&quot;") + '" data-department="' + escapeHtml(d.department) + '"><div class="doctor-photo"><i data-lucide="stethoscope"></i></div><div class="doctor-info"><span>' + escapeHtml(d.department) + "</span><h3>" + escapeHtml(d.doctor_name) + "</h3><p>" + escapeHtml(d.qualification || "") + " · " + d.experience_years + " years experience</p><small>" + days + " · " + d.start_time.slice(0, 5) + "–" + d.end_time.slice(0, 5) + '</small><a class="btn btn-small" href="appointment.html?doctor=' + encodeURIComponent(d.doctor_name) + '">Book consultation</a></div></article>');
+    });
+    if (window.lucide) lucide.createIcons();
+    bindDoctorSearch();
+  });
+}
+
+function bindDoctorSearch() {
   var search = document.getElementById("doctorSearch");
   var filter = document.getElementById("doctorFilter");
   var empty = document.getElementById("doctorEmpty");
@@ -229,27 +251,6 @@ function setupDoctors() {
 
 // ---------- appointment page ----------
 
-// working days (0 = Sunday) and consultation hours of each doctor (same as the doctors page)
-var doctorInfo = {
-  "Dr. Aarav Mehta": { days: [1, 2, 3, 4, 5], from: 10, to: 14 },
-  "Dr. Meera Kapoor": { days: [1, 2, 3, 4, 5, 6], from: 11, to: 15 },
-  "Dr. Rohan Shah": { days: [2, 3, 4, 5, 6], from: 9, to: 13 },
-  "Dr. Ishita Rao": { days: [1, 2, 3, 4, 5], from: 16, to: 19 },
-  "Dr. Nisha Patel": { days: [1, 2, 3, 4, 5, 6], from: 10, to: 13 },
-  "Dr. Kabir Joshi": { days: [1, 2, 3, 4, 5, 6], from: 8.5, to: 12.5 }
-};
-
-var timeSlots = [
-  { label: "09:00 AM", hour: 9 },
-  { label: "10:00 AM", hour: 10 },
-  { label: "11:00 AM", hour: 11 },
-  { label: "12:00 PM", hour: 12 },
-  { label: "01:00 PM", hour: 13 },
-  { label: "04:00 PM", hour: 16 },
-  { label: "05:00 PM", hour: 17 },
-  { label: "06:00 PM", hour: 18 }
-];
-
 var dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function setupAppointment() {
@@ -269,16 +270,7 @@ function setupAppointment() {
   var status = document.getElementById("appointmentStatus");
   var list = document.getElementById("appointmentList");
 
-  // remember the full doctor list from the HTML
   var allDoctors = [];
-  for (var i = 0; i < doctorInput.options.length; i++) {
-    if (doctorInput.options[i].value !== "") {
-      allDoctors.push({
-        name: doctorInput.options[i].text,
-        dept: doctorInput.options[i].getAttribute("data-dept")
-      });
-    }
-  }
 
   dateInput.min = getTodayString();
 
@@ -308,57 +300,24 @@ function setupAppointment() {
     return "";
   }
 
-  // is this slot already booked for the doctor on that date?
-  function isBooked(doctor, date, time) {
-    var saved = getData("citycareAppointments");
-    for (var i = 0; i < saved.length; i++) {
-      if (saved[i].doctor === doctor && saved[i].date === date && saved[i].time === time && saved[i].status !== "Cancelled") {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  // check if the doctor works on the selected date, returns an error text or ""
   function checkDay(doctor, date) {
-    if (!doctor || !date) return "";
-    var info = doctorInfo[doctor];
+    var info = allDoctors.filter(function (d) { return d.name === doctor; })[0];
+    if (!info || !date) return "";
     var day = parseDate(date).getDay();
-    if (info && info.days.indexOf(day) === -1) {
-      return doctor + " is not available on " + dayNames[day] + "s. Please choose another date.";
-    }
-    return "";
+    return info.days.indexOf(String(day)) === -1 ? doctor + " is not available on " + dayNames[day] + "s. Please choose another date." : "";
   }
 
-  // fill the time list using the doctor's timings
+  // free time slots come from the database
   function fillTimes() {
-    var previous = timeInput.value;
     var doctor = doctorInput.value;
     var date = dateInput.value;
-    var info = doctorInfo[doctor];
-    var dayProblem = checkDay(doctor, date);
-    var now = new Date();
-
-    timeInput.innerHTML = "";
-    var first = document.createElement("option");
-    first.value = "";
-    first.textContent = "Select time";
-    timeInput.appendChild(first);
-
-    if (dayProblem !== "") return;
-
-    for (var i = 0; i < timeSlots.length; i++) {
-      var slot = timeSlots[i];
-      if (info && (slot.hour < info.from || slot.hour >= info.to)) continue;
-      if (date === getTodayString() && slot.hour <= now.getHours()) continue;
-      if (doctor && date && isBooked(doctor, date, slot.label)) continue;
-
-      var opt = document.createElement("option");
-      opt.value = slot.label;
-      opt.textContent = slot.label;
-      timeInput.appendChild(opt);
-    }
-    timeInput.value = previous;
+    timeInput.innerHTML = '<option value="">Select time</option>';
+    if (!doctor || !date) return;
+    api("slots&doctor=" + encodeURIComponent(doctor) + "&date=" + date).then(function (slots) {
+      if (doctorInput.value !== doctor || dateInput.value !== date) return;
+      timeInput.innerHTML = '<option value="">Select time</option>';
+      slots.forEach(function (t) { timeInput.add(new Option(t, t)); });
+    });
   }
 
   function refreshSlots() {
@@ -376,15 +335,17 @@ function setupAppointment() {
   var urlDept = params.get("department");
   var urlDoctor = params.get("doctor");
 
-  if (urlDoctor && getDoctorDept(urlDoctor) !== "") {
-    deptInput.value = getDoctorDept(urlDoctor);
-    fillDoctors(deptInput.value, urlDoctor);
-  } else if (urlDept) {
-    deptInput.value = urlDept;
-    if (deptInput.value !== urlDept) deptInput.value = "";
-    fillDoctors(deptInput.value, "");
-  }
-  fillTimes();
+  api("doctors").then(function (all) {
+    allDoctors = all.map(function (d) { return { name: d.doctor_name, dept: d.department, days: d.days.split(",") }; });
+    if (urlDoctor && getDoctorDept(urlDoctor) !== "") {
+      deptInput.value = getDoctorDept(urlDoctor);
+      fillDoctors(deptInput.value, urlDoctor);
+    } else {
+      if (urlDept) deptInput.value = urlDept;
+      fillDoctors(deptInput.value, "");
+    }
+    fillTimes();
+  });
 
   deptInput.addEventListener("change", function () {
     fillDoctors(deptInput.value, doctorInput.value);
@@ -438,8 +399,6 @@ function setupAppointment() {
       error = checkDay(doctor, date);
     } else if (time === "") {
       error = "Please select an appointment time.";
-    } else if (isBooked(doctor, date, time)) {
-      error = "This time slot is already booked. Please choose another one.";
     } else if (!consent.checked) {
       error = "Please confirm that the information provided is correct.";
     }
@@ -449,40 +408,25 @@ function setupAppointment() {
       return;
     }
 
-    var appointments = getData("citycareAppointments");
-    var ref = "CC" + Date.now().toString().slice(-6);
-
-    appointments.push({
-      ref: ref,
-      patientName: name,
-      age: age,
-      gender: genderInput.value,
-      phone: phone,
-      department: deptInput.value,
-      doctor: doctor,
-      date: date,
-      time: time,
-      reason: reasonInput.value.trim(),
-      status: "Confirmed",
-      bookedOn: new Date().toLocaleString("en-IN")
+    api("book", { name: name, age: age, gender: genderInput.value, phone: phone, doctor: doctor, date: date, time: time, reason: reasonInput.value.trim() }).then(function (r) {
+      form.reset();
+      fillDoctors("", "");
+      fillTimes();
+      showMessage(status, "Appointment confirmed! Your booking reference is " + r.ref + " (" + doctor + ", " + formatDate(date) + " at " + time + ")." + (r.emailed ? " A confirmation email has been sent." : " The confirmation email could not be sent."), "success");
+      showAppointments();
+    }).catch(function (err) {
+      showMessage(status, err.message, "error");
+      fillTimes();
     });
-
-    if (!saveData("citycareAppointments", appointments)) {
-      showMessage(status, "Could not save the appointment. Please check your browser storage settings.", "error");
-      return;
-    }
-
-    form.reset();
-    fillDoctors("", "");
-    fillTimes();
-    showMessage(status, "Appointment confirmed! Your booking reference is " + ref + " (" + doctor + ", " + formatDate(date) + " at " + time + ").", "success");
-    showAppointments();
   });
 
   // ----- list of saved appointments -----
   function showAppointments() {
     if (!list) return;
-    var appointments = getData("citycareAppointments");
+    api("mine").then(render);
+  }
+
+  function render(appointments) {
 
     if (appointments.length === 0) {
       list.innerHTML = '<div class="appt-empty">No appointments booked yet.</div>';
@@ -491,9 +435,10 @@ function setupAppointment() {
 
     var html = "";
     // newest first
-    for (var i = appointments.length - 1; i >= 0; i--) {
+    for (var i = 0; i < appointments.length; i++) {
       var a = appointments[i];
       var cancelled = a.status === "Cancelled";
+      a.patientName = a.patient_name;
       html += '<div class="appt-card">';
       html += '<span class="appt-ref">' + escapeHtml(a.ref) + "</span>";
       html += "<h3>" + escapeHtml(a.doctor) + "</h3>";
@@ -501,8 +446,8 @@ function setupAppointment() {
       html += "<p>" + escapeHtml(formatDate(a.date)) + " at " + escapeHtml(a.time) + "</p>";
       html += "<p>Patient: " + escapeHtml(a.patientName) + "</p>";
       html += '<span class="appt-status' + (cancelled ? " cancelled" : "") + '">' + escapeHtml(a.status) + "</span>";
-      if (!cancelled) {
-        html += '<br><button type="button" class="btn-cancel" data-ref="' + escapeHtml(a.ref) + '">Cancel appointment</button>';
+      if (a.status === "Confirmed") {
+        html += '<br><button type="button" class="btn-cancel" data-ref="' + escapeHtml(a.ref) + '" data-id="' + escapeHtml(a.id) + '">Cancel appointment</button>';
       }
       html += "</div>";
     }
@@ -515,15 +460,10 @@ function setupAppointment() {
       if (!ref) return;
       if (!confirm("Do you want to cancel appointment " + ref + "?")) return;
 
-      var appointments = getData("citycareAppointments");
-      for (var i = 0; i < appointments.length; i++) {
-        if (appointments[i].ref === ref) {
-          appointments[i].status = "Cancelled";
-        }
-      }
-      saveData("citycareAppointments", appointments);
-      showAppointments();
-      fillTimes();
+      api("cancel", { id: e.target.getAttribute("data-id") }).then(function () {
+        showAppointments();
+        fillTimes();
+      });
     });
   }
 
@@ -555,15 +495,12 @@ function setupContact() {
     } else if (message.length < 10) {
       showMessage(status, "Your message should be at least 10 characters long.", "error");
     } else {
-      var messages = getData("citycareMessages");
-      messages.push({ name: name, email: email, subject: subject, message: message, sentOn: new Date().toLocaleString("en-IN") });
-
-      if (saveData("citycareMessages", messages)) {
+      api("contact", { name: name, email: email, subject: subject, message: message }).then(function () {
         form.reset();
-        showMessage(status, "Thank you, " + name + ". Your message has been sent. We will get back to you soon.", "success");
-      } else {
-        showMessage(status, "Could not save your message. Please check your browser storage settings.", "error");
-      }
+        showMessage(status, "Thank you, " + name + ". Your message has been sent.", "success");
+      }).catch(function (err) {
+        showMessage(status, err.message, "error");
+      });
     }
   });
 }
@@ -591,15 +528,12 @@ function setupFeedback() {
     } else if (review.length < 5) {
       showMessage(status, "Please write a short review.", "error");
     } else {
-      var feedback = getData("citycareFeedback");
-      feedback.push({ name: name, rating: Number(rating), review: review, suggestion: suggestion, createdAt: new Date().toLocaleString("en-IN") });
-
-      if (saveData("citycareFeedback", feedback)) {
+      api("feedback", { name: name, rating: rating, review: review, suggestion: suggestion }).then(function () {
         form.reset();
         showMessage(status, "Thank you for your feedback!", "success");
-      } else {
-        showMessage(status, "Could not save your feedback. Please check your browser storage settings.", "error");
-      }
+      }).catch(function (err) {
+        showMessage(status, err.message, "error");
+      });
     }
   });
 }
